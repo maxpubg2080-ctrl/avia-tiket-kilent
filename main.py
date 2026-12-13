@@ -4,6 +4,8 @@ import http.server
 import os
 import threading
 import time
+import uuid
+import tempfile
 from pathlib import Path
 from datetime import datetime
 
@@ -117,83 +119,87 @@ GREEN = (0.0, 0.50, 0.15)
 
 
 # ---------- Airline logo support ----------
-LOGO_URLS = {
-    "uzbekistan": "https://raw.githubusercontent.com/maxpubg2080-ctrl/ticketbot/main/uzairways.png",
-    "uzairways": "https://raw.githubusercontent.com/maxpubg2080-ctrl/ticketbot/main/uzairways.png",
-    "uzbekistan airways": "https://raw.githubusercontent.com/maxpubg2080-ctrl/ticketbot/main/uzairways.png",
-    "centrum": "https://api.logobank.uz/media/logos_png/CENTRUM_AIR-01.png",
-    "centrum air": "https://api.logobank.uz/media/logos_png/CENTRUM_AIR-01.png",
-    "fly khiva": "https://raw.githubusercontent.com/maxpubg2080-ctrl/ticketbot/main/flykhiva.png",
-    "flykhiva": "https://raw.githubusercontent.com/maxpubg2080-ctrl/ticketbot/main/flykhiva.png",
+AIRLINE_ALIASES = {
+    "uzbekistan airways": {"uzbekistan", "uzairways", "uzbekistan airways", "hy"},
+    "fly khiva": {"fly khiva", "flykhiva", "kh"},
+    "centrum air": {"centrum", "centrum air", "c6"},
+    "air arabia": {"air arabia", "airarabia", "g9"},
+    "egyptair": {"egyptair", "egypt air", "ms"},
+    "nile air": {"nile air", "nileair", "np"},
+    "flynas": {"flynas", "fly nas", "xy"},
+    "flydubai": {"flydubai", "fly dubai", "fz"},
+    "flyadeal": {"flyadeal", "fly adeal", "fly ad deal", "f3"},
+    "etihad airways": {"etihad", "etihad airways", "ey"},
+    "qatar airways": {"qatar", "qatar airways", "qr"},
+    "turkish airlines": {"turkish", "turkish airlines", "tk"},
+    "emirates": {"emirates", "ek"},
 }
 
+LOGO_FILES = {
+    "uzbekistan airways": "uzairways.png",
+    "fly khiva": "flykhiva.png",
+    "centrum air": "centrum.png",
+    "air arabia": "logos/air_arabia.png",
+    "egyptair": "logos/egyptair.png",
+    "nile air": "logos/nile_air.png",
+    "flynas": "logos/flynas.png",
+    "flydubai": "logos/flydubai.png",
+    "flyadeal": "logos/flyadeal.png",
+    "etihad airways": "logos/etihad.png",
+    "qatar airways": "logos/qatar_airways.png",
+    "turkish airlines": "logos/turkish_airlines.png",
+    "emirates": "logos/emirates.png",
+}
+
+
 def normalize_airline(name: str) -> str:
-    n = " ".join(name.lower().strip().split())
+    n = " ".join(name.lower().replace("_", " ").replace("-", " ").strip().split())
+    for canonical, aliases in AIRLINE_ALIASES.items():
+        if n in aliases:
+            return canonical
     if "fly" in n and "khiva" in n:
         return "fly khiva"
     if "centrum" in n:
         return "centrum air"
-    if "uzbekistan" in n or "uzairways" in n or n == "hy":
-        return "uzbekistan airways"
+    if "air arabia" in n:
+        return "air arabia"
+    if "egypt" in n and "air" in n:
+        return "egyptair"
+    if "nile" in n and "air" in n:
+        return "nile air"
+    if "flynas" in n or "fly nas" in n:
+        return "flynas"
+    if "flydubai" in n or "fly dubai" in n:
+        return "flydubai"
+    if "flyadeal" in n or "fly adeal" in n:
+        return "flyadeal"
+    if "etihad" in n:
+        return "etihad airways"
+    if "qatar" in n:
+        return "qatar airways"
+    if "turkish" in n:
+        return "turkish airlines"
+    if "emirates" in n:
+        return "emirates"
     return n
 
 
 def logo_key(name: str):
-    n = normalize_airline(name)
-    if "fly khiva" == n:
-        return "fly khiva"
-    if "centrum" in n:
-        return "centrum air"
-    if "uzbekistan" in n:
-        return "uzbekistan airways"
-    return n
+    return normalize_airline(name)
 
 
 def find_local_logo(name: str):
-    n = normalize_airline(name)
-    candidates = []
-    if n == "fly khiva":
-        candidates = ["flykhiva.png", "fly_khiva.png"]
-    elif n == "centrum air":
-        # Do not use any old/local centrum_new.png files: earlier versions
-        # could contain the wrong logo. Use the dedicated official-logo cache below.
-        candidates = ["centrum_air_logo.png", "centrum_air_logo.jpg", "centrum_air_logo.webp"]
-    elif n == "uzbekistan airways":
-        candidates = ["uzairways.png", "uzbekistan.png", "uzairways.jpg"]
-    for fname in candidates:
-        p = BASE_DIR / fname
-        if p.exists():
-            return p
-    return None
+    relative = LOGO_FILES.get(normalize_airline(name))
+    if not relative:
+        return None
+    path = BASE_DIR / relative
+    return path if path.is_file() else None
 
 
 def get_logo(name: str):
-    local = find_local_logo(name)
-    if local:
-        return local
-
-    key = logo_key(name)
-    url = LOGO_URLS.get(key)
-    if not url:
-        return None
-
-    cache_name = {
-        "fly khiva": "flykhiva.png",
-        "centrum air": "centrum_air_logo.png",
-        "uzbekistan airways": "uzairways.png",
-    }.get(key)
-
-    if not cache_name:
-        return None
-
-    out = BASE_DIR / cache_name
-    try:
-        r = requests.get(url, timeout=10)
-        r.raise_for_status()
-        out.write_bytes(r.content)
-        return out
-    except Exception:
-        return None
+    # Logos are bundled in the repository so ticket generation never depends
+    # on external image sites or races while downloading a logo.
+    return find_local_logo(name)
 
 
 # Maximum logo bounding boxes (width, height), points.
@@ -215,8 +221,11 @@ LOGO_SIZE_BOTTOM = {
 def trimmed_logo_path(path: Path):
     """Remove white/transparent margins and make near-white background transparent."""
     try:
-        cache = path.with_name(path.stem + '_clean.png')
-        if cache.exists() and cache.stat().st_mtime >= path.stat().st_mtime:
+        cache_dir = Path(tempfile.gettempdir()) / "avia_pdf_logo_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_name = f"{path.parent.name}_{path.stem}_{path.stat().st_mtime_ns}_clean.png"
+        cache = cache_dir / cache_name
+        if cache.exists():
             return cache
         img = Image.open(path).convert('RGBA')
         px = img.load()
@@ -289,6 +298,19 @@ def normalize_class(value: str):
     return "ECONOM"
 
 
+def normalize_gender(value: str) -> str:
+    v = " ".join(value.strip().upper().split())
+    aliases = {
+        "MR": "MR", "M": "MR", "MALE": "MR", "ERKAK": "MR",
+        "MRS": "MRS", "F": "MRS", "FEMALE": "MRS", "AYOL": "MRS",
+        "CHD": "CHD", "CHILD": "CHD", "BOLA": "CHD",
+        "INF": "INF", "INFANT": "INF", "GO'DAK": "INF", "GODAK": "INF",
+    }
+    if v not in aliases:
+        raise ValueError("2-qatorga MR, MRS, CHD yoki INF yozing.")
+    return aliases[v]
+
+
 def build_data(lines):
     if len(lines) not in (11, 12):
         raise ValueError(
@@ -312,7 +334,7 @@ def build_data(lines):
     # 10 tour date
 
     name = lines[0].strip()
-    gender = lines[1].strip().upper()
+    gender = normalize_gender(lines[1])
     airline = lines[2].strip()
     flight_code = lines[3].strip().upper()
     from_code, from_city = parse_location(lines[4])
@@ -368,11 +390,19 @@ def make_overlay(data, overlay_path: Path):
         x0, y0, x1, y1 = rect
         c.setFillColorRGB(*color)
         c.setFont(FONT_BOLD if bold else FONT, size)
-        # ReportLab positions text by its baseline. With top-down template
-        # coordinates, one font-size below the field top aligns the glyphs to
-        # the template's existing value baseline.
         baseline = y0 + size
         c.drawString(x0, H - baseline, str(value))
+
+    def put_fitted(rect, value, size, min_size, color, bold=False):
+        x0, y0, x1, _ = rect
+        text = str(value)
+        font = FONT_BOLD if bold else FONT
+        max_width = x1 - x0 - 3
+        while size > min_size and pdfmetrics.stringWidth(text, font, size) > max_width:
+            size -= 0.25
+        c.setFillColorRGB(*color)
+        c.setFont(font, size)
+        c.drawString(x0, H - (y0 + size), text)
 
     # Each dynamic field: (placeholder rect, value, font size, text colour).
     # We first paint the cell colour over the template's sample value, then draw
@@ -384,26 +414,34 @@ def make_overlay(data, overlay_path: Path):
         ((317, 210, 386, 248), data.get("to_code", ""),       33.0, NAVY),
         ((413, 222, 472, 245), data.get("arr_time", ""),      23.0, NAVY),
         ((317, 276, 394, 291), data.get("to_city", ""),       12.5, NAVY),
-        ((52, 355, 261, 376),  data.get("name", ""),          16.5, NAVY),
-        ((284, 359, 304, 373),
-         "MR" if data.get("gender") in {"M", "MALE", "MR", "ERKAK"} else "MRS",
-         11.5, TEAL),
+        ((52, 355, 277, 376),  data.get("name", ""),          16.5, NAVY),
         ((381, 463, 435, 481), data.get("flight_code", ""),   16.0, NAVY),
         ((381, 527, 459, 543), data.get("tour_date", ""),     16.0, NAVY),
         ((64, 589, 153, 607),  data.get("travel_class", ""),  16.0, NAVY),
         ((231, 590, 252, 606), data.get("baggage", ""),       13.5, NAVY),
         ((398, 590, 414, 606), data.get("hand_luggage", ""),  12.5, NAVY),
     ]
-    covers = [LBLUE, LBLUE, LBLUE, LBLUE, LBLUE, LBLUE, WHITE, WHITE,
+    covers = [LBLUE, LBLUE, LBLUE, LBLUE, LBLUE, LBLUE, WHITE,
               LBLUE, LBLUE, LBLUE, LBLUE, LBLUE]
     for (rect, value, size, color), cov in zip(fields, covers):
         cover(rect, cov)
         if value != "":
-            put(rect, value, size, color)
+            if rect[0] == 52 and rect[1] == 355:
+                put_fitted(rect, value, size, 10.0, color, bold=True)
+            else:
+                put(rect, value, size, color)
+
+    # Keep the passenger category inside the existing capsule. Supports adult,
+    # child and infant codes instead of silently converting everything to MRS.
+    gender_rect = (285, 360, 314, 373)
+    cover(gender_rect, WHITE)
+    c.setFillColorRGB(*TEAL)
+    c.setFont(FONT_BOLD, 9.5)
+    c.drawCentredString(299.5, H - 369.5, data.get("gender", "MRS"))
 
     # Replace the template's sample airline mark inside the airline cell.
     # Keep the label above it intact, then center the selected airline logo/name.
-    airline_slot = (78, 476, 330, 540)
+    airline_slot = (81, 471, 329, 535)
     # The supplied template already contains a high-quality Uzbekistan Airways
     # mark; preserve it when that airline is selected. Other airlines replace it.
     if normalize_airline(data.get("airline", "")) != "uzbekistan airways":
@@ -412,11 +450,11 @@ def make_overlay(data, overlay_path: Path):
         placed = False
         if logo:
             try:
-                placed = draw_logo_contained(c, logo, H, 204, 507, 230, 50)
+                placed = draw_logo_contained(c, logo, H, 205, 503, 230, 48)
             except Exception:
                 placed = False
         if not placed:
-            put(airline_slot, data.get("airline", ""), 18, NAVY, bold=True)
+            put_fitted(airline_slot, data.get("airline", ""), 18, 9, NAVY, bold=True)
 
     c.save()
 
@@ -434,7 +472,8 @@ def build_pdf(data, output_path: Path):
     base = fitz.open(str(TEMPLATE))
     overlay = fitz.open(str(overlay_path))
     base[0].show_pdf_page(base[0].rect, overlay, 0)
-    base.save(str(output_path), garbage=4, deflate=True)
+    base.save(str(output_path), garbage=4, deflate=True,
+              deflate_images=True, deflate_fonts=True)
     base.close()
     overlay.close()
     overlay_path.unlink(missing_ok=True)
@@ -449,8 +488,8 @@ async def start(message: types.Message):
         "Salom!\n\n"
         "11 qator yuboring:\n"
         "Ism-familiya\n"
-        "MR/MRS\n"
-        "Uzbekistan Airways / Centrum Air / Fly Khiva\n"
+        "MR/MRS/CHD/INF\n"
+        "Uzbekistan Airways / Fly Khiva / Centrum Air / Air Arabia / EgyptAir / Nile Air / Flynas / Flydubai / Flyadeal / Etihad Airways / Qatar Airways / Turkish Airlines / Emirates\n"
         "HY341\n"
         "TAS Tashkent\n"
         "SSH Sharm El Sheikh\n"
@@ -469,7 +508,7 @@ async def handle_text(message: types.Message):
         lines = [x.strip() for x in message.text.splitlines() if x.strip()]
         data = build_data(lines)
 
-        output = BASE_DIR / f'confirmation_{message.from_user.id}.pdf'
+        output = BASE_DIR / f'confirmation_{message.from_user.id}_{uuid.uuid4().hex}.pdf'
         build_pdf(data, output)
 
         doc = FSInputFile(output, filename=f"{data['name']}.pdf")

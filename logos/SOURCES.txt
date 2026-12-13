@@ -1,0 +1,12 @@
+Airline logo assets bundled for ticket generation:
+- Air Arabia: https://companieslogo.com/air-arabia/logo/
+- EgyptAir: https://freebiesupply.com/logos/egypt-air-logo-2/
+- Nile Air: https://www.stickpng.com/img/icons-logos-emojis/international-airlines/nile-air-logo
+- Flynas: https://www.stickpng.com/img/icons-logos-emojis/international-airlines/flynas-logo
+- flydubai: https://www.liblogo.com/lib/flydubai-logo.html
+- flyadeal: https://www.stickpng.com/img/icons-logos-emojis/international-airlines/flyadeal-icon-logo
+- Etihad Airways: https://www.citypng.com/photo/27941/etihad-airways-logo-hd-png
+- Qatar Airways: https://www.citypng.com/photo/26828/qatar-airways-white-logo-hd-png
+- Turkish Airlines: https://companieslogo.com/turkish-airlines/logo/
+- Emirates: https://freebiesupply.com/logos/emirates-airlines-logo-2/
+- Uzbekistan Airways, Fly Khiva, Centrum Air: existing repository assets.

@@ -1,5 +1,6 @@
 __pycache__/
 *.py[cod]
+*_clean.png
 confirmation_*.pdf
 *.overlay.pdf
 namuna.pdf
