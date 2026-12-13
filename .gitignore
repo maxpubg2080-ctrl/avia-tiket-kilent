@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+confirmation_*.pdf
+*.overlay.pdf
+namuna.pdf
+namuna_chipta.pdf
