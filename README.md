@@ -20,7 +20,7 @@ PDF generation uses a unique temporary filename per request to avoid overlapping
 Create a Background Worker (or keep a Web Service if you need its health-check URL), select the branch containing the code, use build command `pip install -r requirements.txt` and start command `python main.py`, then set these Environment Variables:
 
 - `BOT_TOKEN`: Telegram bot token.
-- `ACCESS_CODE`: current monthly shared access code. Users enter it once per running process.
+- `ACCESS_CODE`: current monthly shared access code. Each user enters it to open a two-hour session; the bot sends a reminder when the two hours end.
 - `LICENSE_EXPIRES_AT`: last active date in `YYYY-MM-DD` format, evaluated in Tashkent time. Update the code and date manually each month; after the date, PDF requests are blocked.
 - `ADMIN_TELEGRAM_ID`: optional but required for expiry alerts. Send `/myid` to the bot and put the returned number here. The bot must have received `/myid` from the admin before it can send a Telegram alert.
 

@@ -7,7 +7,7 @@ import time
 import uuid
 import tempfile
 from pathlib import Path
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import fitz
@@ -35,7 +35,7 @@ ACCESS_CODE = os.environ.get("ACCESS_CODE", "").strip()
 LICENSE_EXPIRES_AT_RAW = os.environ.get("LICENSE_EXPIRES_AT", "").strip()
 ADMIN_TELEGRAM_ID_RAW = os.environ.get("ADMIN_TELEGRAM_ID", "").strip()
 LICENSE_TZ = ZoneInfo("Asia/Tashkent")
-AUTHORIZED_USERS = set()  # in-memory; users re-enter the monthly code after a restart
+USER_SESSIONS = {}  # per-user two-hour sessions; reset on process restart
 LICENSE_EXPIRES_AT = None
 ADMIN_TELEGRAM_ID = None
 LICENSE_CONFIG_ERROR = None
@@ -60,6 +60,33 @@ def license_is_active() -> bool:
         and not LICENSE_CONFIG_ERROR
         and datetime.now(LICENSE_TZ).date() <= LICENSE_EXPIRES_AT
     )
+
+
+def user_session_active(user_id: int) -> bool:
+    expires_at = USER_SESSIONS.get(user_id)
+    if expires_at is None:
+        return False
+    if datetime.now(timezone.utc) >= expires_at:
+        USER_SESSIONS.pop(user_id, None)
+        return False
+    return True
+
+
+async def user_session_expiry_monitor():
+    while True:
+        now = datetime.now(timezone.utc)
+        for user_id, expires_at in list(USER_SESSIONS.items()):
+            if now >= expires_at:
+                USER_SESSIONS.pop(user_id, None)
+                if license_is_active():
+                    try:
+                        await bot.send_message(
+                            user_id,
+                            "⏳ 2 soatlik kirish muddati tugadi. Davom etish uchun oylik kodni qayta kiriting."
+                        )
+                    except Exception as exc:
+                        print(f"Session-expiry message failed for {user_id}: {exc}")
+        await asyncio.sleep(30)
 
 
 async def notify_admin_license_expired():
@@ -469,7 +496,7 @@ def make_overlay(data, overlay_path: Path):
         ((317, 210, 386, 248), data.get("to_code", ""),       33.0, NAVY),
         ((413, 222, 472, 245), data.get("arr_time", ""),      23.0, NAVY),
         ((317, 276, 394, 291), data.get("to_city", ""),       12.5, NAVY),
-        ((52, 355, 277, 376),  data.get("name", ""),          16.5, NAVY),
+        ((52, 355, 268, 376),  data.get("name", ""),          16.5, NAVY),
         ((381, 463, 435, 481), data.get("flight_code", ""),   16.0, NAVY),
         ((381, 527, 459, 543), data.get("tour_date", ""),     16.0, NAVY),
         ((64, 589, 153, 607),  data.get("travel_class", ""),  16.0, NAVY),
@@ -488,11 +515,18 @@ def make_overlay(data, overlay_path: Path):
 
     # Keep the passenger category inside the existing capsule. Supports adult,
     # child and infant codes instead of silently converting everything to MRS.
-    gender_rect = (285, 360, 314, 373)
-    cover(gender_rect, WHITE)
+    gender_rect = (274.125, 357.375, 314.625, 376.125)
+    x0, y0, x1, y1 = gender_rect
+    # Paint over the original capsule, including its outline and sample text,
+    # then redraw a clean matching pill so MR/MRS/CHD/INF cannot cross its lines.
+    cover((x0 - 0.8, y0 - 0.8, x1 + 0.8, y1 + 0.8), WHITE)
+    c.setLineWidth(0.75)
+    c.setStrokeColorRGB(*TEAL)
+    c.setFillColorRGB(0.906, 0.953, 0.945)
+    c.roundRect(x0, H - y1, x1 - x0, y1 - y0, 9.3, stroke=1, fill=1)
     c.setFillColorRGB(*TEAL)
     c.setFont(FONT_BOLD, 9.5)
-    c.drawCentredString(299.5, H - 369.5, data.get("gender", "MRS"))
+    c.drawCentredString((x0 + x1) / 2, H - (y0 + 12.0), data.get("gender", "MRS"))
 
     # Replace the template's sample airline mark inside the airline cell.
     # Keep the label above it intact, then center the selected airline logo/name.
@@ -551,14 +585,14 @@ async def start(message: types.Message):
         if LICENSE_EXPIRES_AT and datetime.now(LICENSE_TZ).date() > LICENSE_EXPIRES_AT:
             await notify_admin_license_expired()
             await message.answer("⛔ Botning oylik kodi muddati tugagan. Yangilanishini kuting.")
-        elif message.from_user.id in AUTHORIZED_USERS:
-            AUTHORIZED_USERS.discard(message.from_user.id)
+        elif user_session_active(message.from_user.id):
+            USER_SESSIONS.pop(message.from_user.id, None)
             await message.answer("⛔ Bot hozir faolsiz. Admin sozlamalarni yangilashi kerak.")
         else:
             await message.answer("⛔ Bot hozir faolsiz. Admin sozlamalarni tekshirishi kerak.")
         return
 
-    if message.from_user.id in AUTHORIZED_USERS:
+    if user_session_active(message.from_user.id):
         await message.answer(
             "✅ Kod tasdiqlangan.\n\n"
             "11 yoki 12 qator ma'lumot yuboring:\n"
@@ -589,16 +623,16 @@ async def handle_text(message: types.Message):
             await message.answer("⛔ Bot faolsiz. Admin Render sozlamalarini tekshirishi kerak.")
         return
 
-    if user_id not in AUTHORIZED_USERS:
+    if not user_session_active(user_id):
         if text == ACCESS_CODE:
-            AUTHORIZED_USERS.add(user_id)
+            USER_SESSIONS[user_id] = datetime.now(timezone.utc) + timedelta(hours=2)
             await message.answer(
-                "✅ Kod to'g'ri. Botdan foydalanishingiz mumkin.\n"
-                f"Kod amal qilish sanasi: {LICENSE_EXPIRES_AT.isoformat()}.\n\n"
+                "✅ Kod to'g'ri. Botdan 2 soat foydalanishingiz mumkin.\n"
+                f"Oylik kod amal qiladi: {LICENSE_EXPIRES_AT.isoformat()} gacha.\n\n"
                 "Endi chipta ma'lumotlarini 11 yoki 12 qator ko'rinishida yuboring."
             )
         else:
-            await message.answer("❌ Kod noto'g'ri. Shu oygi kodni kiriting yoki /start ni bosing.")
+            await message.answer("🔐 Kod noto'g'ri yoki 2 soatlik muddat tugagan. Oylik kodni qayta kiriting.")
         return
 
     output = None
@@ -630,6 +664,7 @@ async def main():
     await bot.delete_webhook(drop_pending_updates=False)
     asyncio.create_task(keepalive_loop())
     asyncio.create_task(license_expiry_monitor())
+    asyncio.create_task(user_session_expiry_monitor())
     if not ACCESS_CODE or not LICENSE_EXPIRES_AT or LICENSE_CONFIG_ERROR:
         print("Monthly access code is not fully configured in Render Environment.")
 
