@@ -7,12 +7,13 @@ import time
 import uuid
 import tempfile
 from pathlib import Path
-from datetime import datetime
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import fitz
 import requests
 from aiogram import Bot, Dispatcher, F, types
-from aiogram.filters import CommandStart
+from aiogram.filters import Command, CommandStart
 from aiogram.exceptions import TelegramConflictError
 from aiogram.types import FSInputFile
 from reportlab.pdfgen import canvas
@@ -28,6 +29,60 @@ TEMPLATE = BASE_DIR / "template.pdf"
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN Environment Variable topilmadi.")
+
+# Monthly shared access code is configured manually in Render Environment.
+ACCESS_CODE = os.environ.get("ACCESS_CODE", "").strip()
+LICENSE_EXPIRES_AT_RAW = os.environ.get("LICENSE_EXPIRES_AT", "").strip()
+ADMIN_TELEGRAM_ID_RAW = os.environ.get("ADMIN_TELEGRAM_ID", "").strip()
+LICENSE_TZ = ZoneInfo("Asia/Tashkent")
+AUTHORIZED_USERS = set()  # in-memory; users re-enter the monthly code after a restart
+LICENSE_EXPIRES_AT = None
+ADMIN_TELEGRAM_ID = None
+LICENSE_CONFIG_ERROR = None
+LICENSE_EXPIRY_NOTICE_SENT = False
+
+try:
+    LICENSE_EXPIRES_AT = date.fromisoformat(LICENSE_EXPIRES_AT_RAW)
+except ValueError:
+    if LICENSE_EXPIRES_AT_RAW:
+        LICENSE_CONFIG_ERROR = "LICENSE_EXPIRES_AT YYYY-MM-DD formatida bo'lishi kerak."
+
+try:
+    ADMIN_TELEGRAM_ID = int(ADMIN_TELEGRAM_ID_RAW) if ADMIN_TELEGRAM_ID_RAW else None
+except ValueError:
+    ADMIN_TELEGRAM_ID = None
+
+
+def license_is_active() -> bool:
+    return bool(
+        ACCESS_CODE
+        and LICENSE_EXPIRES_AT
+        and not LICENSE_CONFIG_ERROR
+        and datetime.now(LICENSE_TZ).date() <= LICENSE_EXPIRES_AT
+    )
+
+
+async def notify_admin_license_expired():
+    global LICENSE_EXPIRY_NOTICE_SENT
+    if LICENSE_EXPIRY_NOTICE_SENT or not ADMIN_TELEGRAM_ID:
+        return
+    LICENSE_EXPIRY_NOTICE_SENT = True
+    try:
+        await bot.send_message(
+            ADMIN_TELEGRAM_ID,
+            "⛔ Oylik bot kodi muddati tugadi. Bot foydalanuvchilarga PDF yaratmaydi.\n\n"
+            "Render → Environment’da ACCESS_CODE va LICENSE_EXPIRES_AT ni yangilang, "
+            "so‘ng redeploy qiling. Yangi kodni foydalanuvchilarga o‘zingiz bering."
+        )
+    except Exception as exc:
+        print(f"Admin expiry notification failed: {exc}")
+
+
+async def license_expiry_monitor():
+    while True:
+        if LICENSE_EXPIRES_AT and datetime.now(LICENSE_TZ).date() > LICENSE_EXPIRES_AT:
+            await notify_admin_license_expired()
+        await asyncio.sleep(60)
 
 # ---------- Web health check / Render ----------
 class HealthCheckHandler(http.server.BaseHTTPRequestHandler):
@@ -315,7 +370,7 @@ def build_data(lines):
     if len(lines) not in (11, 12):
         raise ValueError(
             "11 yoki 12 qator yuboring:\n"
-            "1 Ism-familiya\n2 Jins\n3 Aviakompaniya\n4 Reys kodi\n"
+            "1 Ism-familiya\n2 Jins (MR/MRS/CHD/INF)\n3 Aviakompaniya\n4 Reys kodi\n"
             "5 Jo'nash joyi\n6 Yetib borish joyi\n7 Uchish vaqt+sanasi\n"
             "8 Yetib borish vaqt+sanasi\n9 ECONOM/BUSINESS\n10 Bagaj(kg)\n11 Sana\n12 Qo'l yuk(kg, ixtiyoriy)"
         )
@@ -482,33 +537,76 @@ bot = Bot(BOT_TOKEN)
 dp = Dispatcher()
 
 
+@dp.message(Command("myid"))
+async def show_my_id(message: types.Message):
+    await message.answer(
+        f"Telegram ID: {message.from_user.id}\n"
+        "Bu raqamni Render Environment’dagi ADMIN_TELEGRAM_ID qiymatiga kiriting."
+    )
+
+
 @dp.message(CommandStart())
 async def start(message: types.Message):
-    await message.answer(
-        "Salom!\n\n"
-        "11 qator yuboring:\n"
-        "Ism-familiya\n"
-        "MR/MRS/CHD/INF\n"
-        "Uzbekistan Airways / Fly Khiva / Centrum Air / Air Arabia / EgyptAir / Nile Air / Flynas / Flydubai / Flyadeal / Etihad Airways / Qatar Airways / Turkish Airlines / Emirates\n"
-        "HY341\n"
-        "TAS Tashkent\n"
-        "SSH Sharm El Sheikh\n"
-        "09:15 23.09.2026\n"
-        "13:05 23.09.2026\n"
-        "ECONOM yoki BUSINESS\n"
-        "30 kg\n"
-        "23.09.2026\n"
-        "12 Qo'l yuk (8 kg, ixtiyoriy)"
-    )
+    if not license_is_active():
+        if LICENSE_EXPIRES_AT and datetime.now(LICENSE_TZ).date() > LICENSE_EXPIRES_AT:
+            await notify_admin_license_expired()
+            await message.answer("⛔ Botning oylik kodi muddati tugagan. Yangilanishini kuting.")
+        elif message.from_user.id in AUTHORIZED_USERS:
+            AUTHORIZED_USERS.discard(message.from_user.id)
+            await message.answer("⛔ Bot hozir faolsiz. Admin sozlamalarni yangilashi kerak.")
+        else:
+            await message.answer("⛔ Bot hozir faolsiz. Admin sozlamalarni tekshirishi kerak.")
+        return
+
+    if message.from_user.id in AUTHORIZED_USERS:
+        await message.answer(
+            "✅ Kod tasdiqlangan.\n\n"
+            "11 yoki 12 qator ma'lumot yuboring:\n"
+            "1 Ism-familiya\n2 MR/MRS/CHD/INF\n"
+            "3 Aviakompaniya\n4 Reys kodi\n5 Jo'nash joyi\n"
+            "6 Yetib borish joyi\n7 Uchish vaqti va sanasi\n"
+            "8 Yetib borish vaqti va sanasi\n9 ECONOM/BUSINESS\n"
+            "10 Bagaj(kg)\n11 Sana\n12 Qo'l yuki(kg, ixtiyoriy)"
+        )
+    else:
+        await message.answer("🔐 Botdan foydalanish uchun shu oygi kodni kiriting:")
 
 
 @dp.message(F.text)
 async def handle_text(message: types.Message):
+    text = (message.text or "").strip()
+    user_id = message.from_user.id
+
+    if text.startswith("/myid"):
+        await show_my_id(message)
+        return
+
+    if not license_is_active():
+        if LICENSE_EXPIRES_AT and datetime.now(LICENSE_TZ).date() > LICENSE_EXPIRES_AT:
+            await notify_admin_license_expired()
+            await message.answer("⛔ Oylik kod muddati tugagan. Admin yangi kod qo'shishini kuting.")
+        else:
+            await message.answer("⛔ Bot faolsiz. Admin Render sozlamalarini tekshirishi kerak.")
+        return
+
+    if user_id not in AUTHORIZED_USERS:
+        if text == ACCESS_CODE:
+            AUTHORIZED_USERS.add(user_id)
+            await message.answer(
+                "✅ Kod to'g'ri. Botdan foydalanishingiz mumkin.\n"
+                f"Kod amal qilish sanasi: {LICENSE_EXPIRES_AT.isoformat()}.\n\n"
+                "Endi chipta ma'lumotlarini 11 yoki 12 qator ko'rinishida yuboring."
+            )
+        else:
+            await message.answer("❌ Kod noto'g'ri. Shu oygi kodni kiriting yoki /start ni bosing.")
+        return
+
+    output = None
     try:
-        lines = [x.strip() for x in message.text.splitlines() if x.strip()]
+        lines = [x.strip() for x in text.splitlines() if x.strip()]
         data = build_data(lines)
 
-        output = BASE_DIR / f'confirmation_{message.from_user.id}_{uuid.uuid4().hex}.pdf'
+        output = BASE_DIR / f'confirmation_{user_id}_{uuid.uuid4().hex}.pdf'
         build_pdf(data, output)
 
         doc = FSInputFile(output, filename=f"{data['name']}.pdf")
@@ -519,10 +617,11 @@ async def handle_text(message: types.Message):
     except Exception as e:
         await message.answer(f"❌ Xatolik:\n{e}")
     finally:
-        try:
-            output.unlink(missing_ok=True)
-        except Exception:
-            pass
+        if output is not None:
+            try:
+                output.unlink(missing_ok=True)
+            except Exception:
+                pass
 
 
 async def main():
@@ -530,6 +629,9 @@ async def main():
     # competing with getUpdates.
     await bot.delete_webhook(drop_pending_updates=False)
     asyncio.create_task(keepalive_loop())
+    asyncio.create_task(license_expiry_monitor())
+    if not ACCESS_CODE or not LICENSE_EXPIRES_AT or LICENSE_CONFIG_ERROR:
+        print("Monthly access code is not fully configured in Render Environment.")
 
     backoff = 5
     while True:

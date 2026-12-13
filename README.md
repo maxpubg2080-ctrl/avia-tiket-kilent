@@ -17,6 +17,13 @@ PDF generation uses a unique temporary filename per request to avoid overlapping
 
 ## Deploy to Render
 
-Create a Background Worker (or keep a Web Service if you need its health-check URL), select the branch containing the code, use build command `pip install -r requirements.txt` and start command `python main.py`, then add `BOT_TOKEN` under Environment Variables. The bot polls Telegram; an extra updater bot is not required.
+Create a Background Worker (or keep a Web Service if you need its health-check URL), select the branch containing the code, use build command `pip install -r requirements.txt` and start command `python main.py`, then set these Environment Variables:
 
-Keep the bot token private. If it has ever been shared publicly, revoke it with BotFather and update the Render environment variable.
+- `BOT_TOKEN`: Telegram bot token.
+- `ACCESS_CODE`: current monthly shared access code. Users enter it once per running process.
+- `LICENSE_EXPIRES_AT`: last active date in `YYYY-MM-DD` format, evaluated in Tashkent time. Update the code and date manually each month; after the date, PDF requests are blocked.
+- `ADMIN_TELEGRAM_ID`: optional but required for expiry alerts. Send `/myid` to the bot and put the returned number here. The bot must have received `/myid` from the admin before it can send a Telegram alert.
+
+Authorized users are held in memory; after a Render restart/redeploy, they enter the current code again. The bot polls Telegram; an extra updater bot is not required.
+
+Keep the bot token and access code private. If a token has ever been shared publicly, revoke it with BotFather and update the Render environment variable.
