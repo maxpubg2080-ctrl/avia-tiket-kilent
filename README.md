@@ -1,61 +1,49 @@
-# avia-tiket-kilent — Telegram aviachipta PDF bot
+# Fayzulloh Avia Bilet bot
 
-Telegram bot: foydalanuvchi kodni (`2008`) kiritadi, 2 soat davomida
-11 yoki 12 qator chipta ma'lumotini yuboradi, bot tayyor PDFni
-hujjat sifatida qaytaradi.
+Telegram bot that creates itinerary-confirmation PDFs from the bundled `template.pdf`.
 
-> Bu repo avval `ticketbot` reposidagi bot bilan bir xil kodni
-> ishga tushiradi. Ikkala joyda bir vaqtda bitta botni ishga
-> tushirmang — bitta `BOT_TOKEN` bilan faqat bitta bot ishlashi kerak.
-> Aks holda `TelegramConflictError` chiqadi va bot javob bermay qoladi.
+## Run locally
 
-## Ishga tushirish (lokal)
+1. Use Python 3.13.4 (pinned in `.python-version`).
+2. Install dependencies: `pip install -r requirements.txt`.
+3. Set the Telegram token as `BOT_TOKEN` in the environment; do not put it in source code.
+4. Start with `python main.py`.
 
-```bash
-pip install -r requirements.txt
-BOT_TOKEN=<token> python secure_bot.py
-```
+## Ticket input
 
-`BOT_TOKEN` bo'lmasa bot ataylab to'xtaydi (`BOT_TOKEN topilmadi` xatosi).
+The passenger category accepts `MR`, `MRS`, `CHD`, or `INF`. Airline logos are bundled locally for Uzbekistan Airways, Fly Khiva, Centrum Air, Air Arabia, EgyptAir, Nile Air, Flynas, flydubai, flyadeal, Etihad Airways, Qatar Airways, Turkish Airlines, and Emirates. See `logos/SOURCES.txt` for the added logo asset sources.
 
-## Environment o'zgaruvchilari (Render)
+PDF generation uses a unique temporary filename per request to avoid overlapping simultaneous messages. The template's oversized embedded image is optimized to reduce the generated PDF size while preserving the layout.
 
-| Key | Majburiy | Izoh |
-| --- | --- | --- |
-| `BOT_TOKEN` | Ha | Telegram tokeni. Faqat Render Environmentga qo'ying, chatga/GitHubga yubormang |
-| `ACCESS_CODE` | Yo'q (standart `2008`) | Botga kirish kodi |
-| `ACCESS_HOURS` | Yo'q (standart `2`) | Kod kiritilgandan keyingi faol soat |
-| `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` | Yo'q | Ikkalasi birga berilsa, 2 soatlik sessiya restart/deployda ham saqlanadi |
+## Deploy to Render
 
-## Render deploy
+Create a Background Worker (or keep a Web Service if you need its health-check URL), select the branch containing the code, use build command `pip install -r requirements.txt` and start command `python main.py`, then set these Environment Variables:
 
-Servis **Docker** runtime bilan ishlaydi: `Dockerfile` botni
-`python secure_bot.py` bilan ishga tushiradi, botning o'zi
-`$PORT` (10000) orqali `/health` endpointini beradi.
+- `BOT_TOKEN`: Telegram bot token.
+- `ACCESS_CODE`: current monthly shared access code. Each user enters it to open a two-hour session; the bot sends a reminder when the two hours end.
+- `LICENSE_EXPIRES_AT`: last active date in `YYYY-MM-DD` format, evaluated in Tashkent time. Update the code and date manually each month; after the date, PDF requests are blocked.
+- `ADMIN_TELEGRAM_ID`: optional but required for expiry alerts. Send `/myid` to the bot and put the returned number here. The bot must have received `/myid` from the admin before it can send a Telegram alert.
 
-Deploydan oldin Render dashboardda tekshiring:
+Authorized users are held in memory; after a Render restart/redeploy, they enter the current code again. The bot polls Telegram; an extra updater bot is not required.
 
-1. **Environment** bo'limida `BOT_TOKEN` bor-yo'qligi (yo'q bo'lsa qo'shing).
-2. Eski `ticketbot` Render servisi ishlayotgan bo'lsa, uni to'xtating/o'chiring
-   (bitta token — bitta bot).
-3. **Manual Deploy → Deploy latest commit**.
+Keep the bot token and access code private. If a token has ever been shared publicly, revoke it with BotFather and update the Render environment variable.
 
-Logsda shular chiqishi kerak:
+## Render (avia-tiket-kilent-1, Docker)
 
-```text
-SECURE BOT IS RUNNING
-ACCESS CODE: 2008
-ACCESS HOURS: 2.0
-```
+Bu servis Docker runtime bilan ishlaydi (`Dockerfile`: `python main.py`,
+bot `$PORT` orqali `/health` beradi). Deploydan oldin **Environment**
+bo'limida quyidagilar to'ldirilgan bo'lsin:
 
-## Botdan foydalanish
+| Key | Izoh |
+| --- | --- |
+| `BOT_TOKEN` | Fayzulloh Avia botining tokeni (faqat dashboardga yoziladi) |
+| `ACCESS_CODE` | Shu oygi kirish kodi |
+| `LICENSE_EXPIRES_AT` | Oxirgi faol sana, format `YYYY-MM-DD` (masalan `2027-01-14`) |
+| `ADMIN_TELEGRAM_ID` | Ixtiyoriy; botga `/myid` yuborib olinadi |
 
-1. Telegramda `/start` yuboring.
-2. Kodni kiriting: `2008` (2 soat faol bo'ladi).
-3. Chipta ma'lumotlarini 11 yoki 12 qatorda yuboring — bot PDF tayyorlaydi.
+Diqqat: bitta `BOT_TOKEN` bilan faqat bitta bot instansi ishlasin.
+Bot boshqa joyda ham polling qilsa, `TelegramConflictError` chiqadi va
+`/start` javobsiz qolishi mumkin.
 
-## Testlar
-
-```bash
-python -m unittest discover -s tests -v
-```
+Logsda `Monthly access code is not fully configured...` chiqsa,
+`ACCESS_CODE` yoki `LICENSE_EXPIRES_AT` to'ldirilmagan degani.

@@ -1,14 +1,11 @@
 __pycache__/
 *.py[cod]
+*_clean.png
+confirmation_*.pdf
+*.overlay.pdf
+namuna.pdf
+namuna_chipta.pdf
 .venv/
 venv/
 .env
 .pytest_cache/
-
-# Runtime-generated logo/PDF caches
-*_clean.png
-centrum_air_logo.png
-centrum_air_logo.jpg
-centrum_air_logo.webp
-confirmation_*.pdf
-*.overlay.pdf
