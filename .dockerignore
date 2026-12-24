@@ -1,8 +1,16 @@
 .git
 .gitignore
 __pycache__
+**/__pycache__
 *.py[cod]
 .venv
 venv
 .env
 .pytest_cache
+# Runtime-generated logo/PDF caches (bot ish vaqtida yaratadi)
+**/*_clean.png
+centrum_air_logo.png
+centrum_air_logo.jpg
+centrum_air_logo.webp
+confirmation_*.pdf
+*.overlay.pdf
