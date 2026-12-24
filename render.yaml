@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: avia-tiket-kilent-1
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHONUNBUFFERED
+        value: "1"
