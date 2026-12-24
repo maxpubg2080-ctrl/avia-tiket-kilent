@@ -9,11 +9,16 @@ services:
     envVars:
       - key: PYTHONUNBUFFERED
         value: "1"
-      - key: ACCESS_CODE
-        value: "2008"
-      - key: ACCESS_HOURS
-        value: "2"
-      # Secret: qiymatni shu yerga yozmang. Render dashboard:
-      # servis -> Environment -> BOT_TOKEN sifatida qo'lda kiritiladi.
+      # Fayzulloh Avia botining Telegram tokeni (faqat Render
+      # dashboardda kiritiladi, bu yerga yozilmaydi).
       - key: BOT_TOKEN
+        sync: false
+      # Shu oygi kirish kodi.
+      - key: ACCESS_CODE
+        sync: false
+      # Oxirgi faol sana, format: YYYY-MM-DD (masalan 2027-01-14).
+      - key: LICENSE_EXPIRES_AT
+        sync: false
+      # Ixtiyoriy: muddat tugash ogohlantirishlari uchun admin Telegram ID.
+      - key: ADMIN_TELEGRAM_ID
         sync: false
