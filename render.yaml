@@ -9,3 +9,11 @@ services:
     envVars:
       - key: PYTHONUNBUFFERED
         value: "1"
+      - key: ACCESS_CODE
+        value: "2008"
+      - key: ACCESS_HOURS
+        value: "2"
+      # Secret: qiymatni shu yerga yozmang. Render dashboard:
+      # servis -> Environment -> BOT_TOKEN sifatida qo'lda kiritiladi.
+      - key: BOT_TOKEN
+        sync: false
